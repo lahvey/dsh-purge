@@ -55,6 +55,8 @@ if (!hostLine) problems.push("README.md 缺少「适配 DSH Desktop …」的版
 // Copyable release commands must move with the package version, not retain an old TGZ.
 for (const file of ["README.md", "docs/README.en.md"]) {
   const doc = read(file);
+  // 版本推进脚本曾经把整条 URL 替换成"旧前缀 + 新 URL"，这里兜住这种畸形链接
+  if (/dsh-purge\/https?:\/\//.test(doc)) problems.push(`${file} 安装链接前缀重复（替换脚本拼接错误）`);
   // 社区版（lahvey fork）用 X.Y.Z-lahvey.N 区分镜像版本，链接里也可能带这个后缀。
   const links = [...doc.matchAll(/releases\/download\/v([0-9.]+(?:-lahvey\.[0-9]+)?)\/dsh-purge-community-([0-9.]+(?:-lahvey\.[0-9]+)?)\.tgz/g)];
   if (!links.length) problems.push(`${file} 缺少固定版本的官方 CLI 安装来源`);

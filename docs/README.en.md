@@ -73,7 +73,7 @@ Leave the npm registry at its working value. If pnpm requests `github.com/…/ya
 - CLI/Web users who already have `dsh` on PATH and use the `web` profile can use the official command below. Desktop users should not download another npx host to install into their existing desktop profile.
 
 ```sh
-dsh plugin --profile web add "https://github.com/kingcharleslzy-ai/dsh-purge/https://github.com/lahvey/dsh-purge/releases/download/v1.7.26-lahvey.1/dsh-purge-community-1.7.26-lahvey.1.tgz"
+dsh plugin --profile web add "https://github.com/lahvey/dsh-purge/releases/download/v1.7.26-lahvey.1/dsh-purge-community-1.7.26-lahvey.1.tgz"
 ```
 
 Use the actual instance's profile and `DSH_HOME`. This project distributes via GitHub; do not substitute bare npm package names. The official command does not run our extra Release SHA256 check, migration snapshot or rollback wrapper.

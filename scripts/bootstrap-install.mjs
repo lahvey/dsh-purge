@@ -344,14 +344,15 @@ export async function bootstrapInstall(options = {}) {
   if (!fs.existsSync(path.join(home, "profiles", selectedProfile, "package.json"))) throw Error("Profile is not initialized; open DSH once first, or specify the correct home/profile.");
   const local = options.archiveFile !== undefined || options.sha256 !== undefined;
   if (local && (!options.archiveFile || !/^[a-f0-9]{64}$/i.test(options.sha256 || ""))) throw Error("Local install requires --archive and a 64-character --sha256");
-  let version = options.version || (local ? /^dsh-purge-community-(\d+\.\d+\.\d+)\.tgz$/.exec(path.basename(options.archiveFile))?.[1] : undefined);
+  // 社区版（lahvey fork）的归档名带 -lahvey.N 后缀，镜像仓库的本地安装必须认得出自己的包
+  let version = options.version || (local ? /^dsh-purge-community-(\d+\.\d+\.\d+(?:-lahvey\.\d+)?)\.tgz$/.exec(path.basename(options.archiveFile))?.[1] : undefined);
   if (local && !version) throw Error("Specify --version for this local archive");
   if (!version) {
     const release = JSON.parse((await downloadReleaseFile(`https://api.github.com/repos/${repo}/releases/latest`, 1024 * 1024, { ...download, request, log, stage: "metadata" })).toString("utf8"));
     if (release.draft || release.prerelease) throw Error("Latest release is not stable");
     version = String(release.tag_name || "").replace(/^v/, "");
   }
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Invalid release version");
+  if (!/^\d+\.\d+\.\d+(?:-lahvey\.\d+)?$/.test(version)) throw Error("Invalid release version");
   const filename = `dsh-purge-community-${version}.tgz`;
   const base = `https://github.com/${repo}/releases/download/v${version}`;
   log(`${local ? "Verifying local" : "Downloading"} Purge Community ${version}...`);

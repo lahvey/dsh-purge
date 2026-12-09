@@ -60,14 +60,14 @@ if (fs.existsSync('package-lock.json')) {
 const readme = fs.readFileSync('README.md', 'utf8')
 patch('README.md', [
   [/当前版本 \*\*[^\s*]+\*\*/, `当前版本 **${next}**`, '首屏当前版本'],
-  [/(?:https:\/\/github\.com\/[^/\s]+\/dsh-purge\/)?releases\/download\/v[^\s/]+\/dsh-purge-community-[^\s"]+\.tgz/g, tarball, 'CLI 安装 TGZ 链接'],
+  [/"https:\/\/github\.com\/[^"\s]+\/releases\/download\/v[^"\s/]+\/dsh-purge-community-[^"\s]+\.tgz"/g, `"${tarball}"`, 'CLI 安装 TGZ 链接'],
 ])
 fs.writeFileSync('README.zh-CN.md', fs.readFileSync('README.md', 'utf8'))
 
 // 3) 英文 README
 patch('docs/README.en.md', [
   [/Current version [^\s]+/, `Current version ${next}`, 'Current version 行'],
-  [/(?:https:\/\/github\.com\/[^/\s]+\/dsh-purge\/)?releases\/download\/v[^\s/]+\/dsh-purge-community-[^\s"]+\.tgz/g, tarball, 'CLI 安装 TGZ 链接'],
+  [/"https:\/\/github\.com\/[^"\s]+\/releases\/download\/v[^"\s/]+\/dsh-purge-community-[^"\s]+\.tgz"/g, `"${tarball}"`, 'CLI 安装 TGZ 链接'],
 ])
 
 // 4) 维护与安装文档
@@ -101,8 +101,10 @@ if (!fs.existsSync(summary)) {
 
 // 8) client.js 内联了版本号（面板横幅与版本提示），版本变了必须重新构建，
 //    否则 `npm run check:client` 会判"client.js is stale"。
-if (!fs.existsSync('node_modules/esbuild')) {
-  throw Error('缺少 node_modules/esbuild：先 npm ci 再跑本脚本，否则无法重建 client.js')
+// esbuild 只声明在 packages/purge-panel 的 devDependencies 里；npm ci 后需要也装面板依赖。
+const esbuildReady = fs.existsSync('packages/purge-panel/node_modules/esbuild') || fs.existsSync('node_modules/esbuild')
+if (!esbuildReady) {
+  throw Error('缺少 esbuild：先 npm ci 与 npm --prefix packages/purge-panel ci，否则无法重建 client.js')
 }
 const build = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build:client'], { stdio: 'inherit' })
 if (build.status !== 0) throw Error('重建 client.js 失败：版本面已改，client.js 仍是旧版')
