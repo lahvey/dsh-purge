@@ -14144,7 +14144,8 @@ function VersionNotice({ info }) {
     );
   }
   const backend = info?.plugin_version;
-  if (!backend || backend === "1.1.2") return null;
+  const base = (v) => String(v || "").split("-")[0].split("+")[0];
+  if (!backend || base(backend) === base("1.1.2")) return null;
   return h(
     "p",
     { className: "dshpp-warn", role: "status" },
