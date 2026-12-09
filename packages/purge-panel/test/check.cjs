@@ -145,12 +145,7 @@ assert(
 );
 if (process.env.PANEL_CLIENT) {
   assert.equal(plugin.name, "dsh-purge-panel");
-  const rewindSeat = seats.find(
-    (x) => x.spec.name === "conversation.input.right",
-  );
-  assert(rewindSeat, "rewind slot is registered");
-  assert.equal(rewindSeat.spec.id, "dsh-purge-rewind");
-  assert.equal(rewindSeat.spec.order, 20);
+  assert(!seats.some((seat) => seat.spec.id === "dsh-purge-rewind"));
 }
 const railSeat = seats.find((x) => x.spec.name === "sidebar.panellist");
 assert(railSeat, "left rail entry is registered");
@@ -284,9 +279,43 @@ const test = async () => {
         .some((x) => x.children.join("").includes("状态读取失败：unavailable")),
     );
     await act(async () => tree.unmount());
-    assert.equal(writes.length, 0);
+    assert.deepEqual(
+      writes,
+      ["/dsh-purge/notice-v1"],
+      "only explicit acknowledgement writes",
+    );
+    win.matchMedia = () => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    await act(async () => {
+      o = create(React.createElement(overlay));
+    });
+    assert.equal(
+      dialogs().length,
+      0,
+      "compact host navigation remains accessible",
+    );
+    await act(async () => o.unmount());
+    await act(async () => {
+      o = create(React.createElement(body));
+    });
+    assert.equal(dialogs().length, 1);
+    assert.ok(dialogs()[0].props.className.includes("is-inline"));
+    await act(async () => o.unmount());
+    responses["/dsh-purge/notice-v1"] = { accepted: true };
+    await act(async () => {
+      o = create(React.createElement(body));
+    });
+    assert.equal(
+      dialogs().length,
+      0,
+      "server receipt survives lost local storage",
+    );
+    await act(async () => o.unmount());
     console.log(
-      "PASS: isolated overlay, first-run welcome notice, upstream version warning, unavailable service warning, restored composer rewind slot",
+      "PASS: isolated overlay, first-run welcome notice, upstream version warning, unavailable service warning, retired composer slot absent",
     );
   }
   console.log(

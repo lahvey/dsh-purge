@@ -43,6 +43,7 @@ const tarball = `https://github.com/lahvey/dsh-purge/releases/download/v${next}/
 // 1) package.json：版本 + 固定版本 TGZ（上游 test/market.test.mjs 校验两者一致）
 pkg.version = next
 pkg.dsh.install.tarball = tarball
+pkg.dsh.install.git = 'https://github.com/lahvey/dsh-purge.git'
 fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n')
 
 // 1b) package-lock.json 的根包版本跟着走，免得 lock 与 manifest 打架
@@ -59,14 +60,14 @@ if (fs.existsSync('package-lock.json')) {
 const readme = fs.readFileSync('README.md', 'utf8')
 patch('README.md', [
   [/当前版本 \*\*[^\s*]+\*\*/, `当前版本 **${next}**`, '首屏当前版本'],
-  [/releases\/download\/v[^\s/]+\/dsh-purge-community-[^\s"]+\.tgz/g, tarball, 'CLI 安装 TGZ 链接'],
+  [/(?:https:\/\/github\.com\/[^/\s]+\/dsh-purge\/)?releases\/download\/v[^\s/]+\/dsh-purge-community-[^\s"]+\.tgz/g, tarball, 'CLI 安装 TGZ 链接'],
 ])
 fs.writeFileSync('README.zh-CN.md', fs.readFileSync('README.md', 'utf8'))
 
 // 3) 英文 README
 patch('docs/README.en.md', [
   [/Current version [^\s]+/, `Current version ${next}`, 'Current version 行'],
-  [/releases\/download\/v[^\s/]+\/dsh-purge-community-[^\s"]+\.tgz/g, tarball, 'CLI 安装 TGZ 链接'],
+  [/(?:https:\/\/github\.com\/[^/\s]+\/dsh-purge\/)?releases\/download\/v[^\s/]+\/dsh-purge-community-[^\s"]+\.tgz/g, tarball, 'CLI 安装 TGZ 链接'],
 ])
 
 // 4) 维护与安装文档
