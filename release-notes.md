@@ -1,6 +1,9 @@
 # 1.8.20-lahvey.2
 
-- 版本推进：与上一版同一提交集，仅同步版本号与固定版本安装链接，无功能改动。
+- 同步上游 **v1.8.20** 后的可安装版本；`1.8.20-lahvey.1 → .2` 只刷新版本号与固定版本安装链接，代码相同。
+- 本版相对上一版（1.7.26-lahvey.2）的实际变化见 [1.8.20-lahvey.1 发行摘要](docs/releases/1.8.20-lahvey.1.md)：并入上游 1.7.27 → 1.8.20 共 248 个提交，适配 DSH 0.3.0-rc.4，默认提示词升级、原生压缩归还、规则读写改为事务式 `changeRule`。
+- **升级注意**：本机 `~/.dsh/prompt-inject.md` 是插件落盘的旧默认（`customized:false`，hash 与 seedHash 一致），启动新版时会被自动替换为新契约，旧文件备份为 `prompt-inject.md.bak-legacy-<时间戳>`。要保留旧正文，请先备份并把 override-state 标成 `customized:true`。
+- 保留本仓库增量：评测台、规则预设、面板版本提示只比主干 `X.Y.Z`、`-lahvey.N` 版本工作流。
 
 # 1.8.20-lahvey.1
 
