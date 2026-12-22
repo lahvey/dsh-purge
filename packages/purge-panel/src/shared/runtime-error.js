@@ -26,7 +26,11 @@ export function runtimeRepairDetails(report) {
       details.push("rollback: failed");
       add("rollback error", link.rollback.error);
     } else if (link.rollback?.ok === true) {
-      details.push("rollback: original link restored");
+      details.push(
+        link.rollback.restored === "cli"
+          ? "rollback: original CLI restored"
+          : "rollback: original link restored",
+      );
     }
   }
   for (const shim of (Array.isArray(report.shims) ? report.shims : []).slice(

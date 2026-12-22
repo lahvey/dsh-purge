@@ -3,9 +3,17 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'lib/windows-runtime-*.mjs'
+      - 'scripts/check-windows-repair.mjs'
+      - 'lib/desktop-runtime.mjs'
       - 'lib/host-layout.js'
       - 'lib/runtime-layout.js'
+      - 'lib/desktop-pnpm.js'
+      - 'lib/run-desktop-pnpm.mjs'
+      - 'scripts/check-desktop-pnpm.mjs'
       - 'scripts/check-rc5-desktop.ps1'
+      - 'scripts/check-same-path-upgrade.ps1'
+      - 'scripts/check-upgrade-280.mjs'
       - '.github/workflows/rc5-desktop.yml'
 permissions:
   contents: read
@@ -21,6 +29,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --legacy-peer-deps
       - name: Inspect the signed rc.5 installation and open its desktop window
         shell: pwsh
         run: ./scripts/check-rc5-desktop.ps1 -Upgrade:('${{ matrix.install }}' -eq 'upgrade')
+
+  same-path-upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [legacy, control, migrated, dual, rc5-control, rc5-live, rc5-backup, rc5-guard]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --legacy-peer-deps
+      - name: Compare signed same-path upgrades with and without the old runtime junction
+        shell: pwsh
+        run: ./scripts/check-same-path-upgrade.ps1 -Mode '${{ matrix.mode }}'

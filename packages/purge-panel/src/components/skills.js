@@ -50,6 +50,7 @@ export function SkillsSection() {
       setSt({ ok: false, skills: [] });
       setNotice({
         kind: "error",
+        source: "load",
         text: skillsRouteMissing(e)
           ? tr("err.skills.needRestart")
           : tr("err.skills", {
@@ -58,27 +59,32 @@ export function SkillsSection() {
       });
     };
     const apply = (d) => {
-      if (d && d.ok) setSt({ ok: true, skills: d.skills || [] });
-      else fail({ message: (d && d.error) || "bad response" });
+      if (d?.ok && Array.isArray(d.skills)) {
+        setSt(d);
+        setNotice((prior) =>
+          prior.source === "load" ? { kind: "idle", text: "" } : prior,
+        );
+      } else fail({ message: (d && d.error) || "bad response" });
     };
     apiJson("/dsh-purge/status")
       .then((d) => {
+        if (!d?.ok || d.skills_error)
+          return fail(
+            Error(d?.skills_error || d?.error || t("page.skillError")),
+          );
         const allowed = skillUiAllowed(d);
         setOnBeta(allowed);
         if (!allowed) {
-          setSt(null);
+          fail(Error(t("page.skillSupport")));
           return;
         }
         if (d.skills) {
-          apply({ ok: true, skills: d.skills });
+          apply(d);
           return;
         }
         skillsApi("status").then(apply).catch(fail);
       })
-      .catch(() => {
-        setOnBeta(false);
-        setSt(null);
-      });
+      .catch(fail);
   }, []);
 
   useEffect(() => {
@@ -241,7 +247,8 @@ export function SkillsSection() {
       .finally(() => setBusy(false));
   };
 
-  if (!onBeta) return null;
+  if (!onBeta && st?.ok !== false)
+    return h("p", { className: "dshpp-hint" }, t("page.skillLoading"));
 
   let list;
   if (!st) {
@@ -249,6 +256,8 @@ export function SkillsSection() {
       className: "dshpp-skel",
       style: { height: 80, margin: 12 },
     });
+  } else if (!st.ok) {
+    list = h(Btn, { onClick: loadStatus }, t("page.reloadSkills"));
   } else if (!st.skills || st.skills.length === 0) {
     list = h("p", { className: "dshpp-empty" }, t("skills.empty"));
   } else {
@@ -338,6 +347,18 @@ export function SkillsSection() {
         className: "dshpp-hint",
         style: { margin: "0 0 10px", color: "var(--dshpp-mute)", fontSize: 12 },
       },
+      t("page.skillSource") +
+        (Number.isInteger(st?.dedicated_skill_count)
+          ? t("page.skillFiles", { n: st.dedicated_skill_count })
+          : "") +
+        t("page.separate"),
+      st?.dedicated_skills_error &&
+        h(
+          "span",
+          { role: "alert" },
+          t("page.countError") + st.dedicated_skills_error,
+        ),
+      h("br"),
       hostText(t, "skills.hint", hostSurfaceOf()),
     ),
     h(

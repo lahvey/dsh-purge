@@ -248,7 +248,14 @@ test(
     const meta = await rules.activateRule(home, PRESET_ID);
     assert.deepEqual(meta, { name: "结构化规则骨架", target: "AGENTS.md" });
     assert.equal(await rules.readActive(home), PRESET_ID);
-    assert.equal(fs.readFileSync(path.join(home, "AGENTS.md"), "utf8"), presetBody());
+    // 上游 1.8 起 activate 是「插入托管块」而不是整文件替换：正文被 start/end 标记包住，
+    // 目标文件里原有的使用者正文保留。这里按标记块断言，并锁住"不整文件覆盖"。
+    const START = "<!-- dsh-purge:rule:start -->";
+    const END = "<!-- dsh-purge:rule:end -->";
+    assert.equal(
+      fs.readFileSync(path.join(home, "AGENTS.md"), "utf8"),
+      `${START}\n${presetBody()}\n${END}`,
+    );
 
     const status = await rules.rulesStatus(home);
     assert.equal(status.active, PRESET_ID);

@@ -23,11 +23,15 @@ if(fs.existsSync(link)||(()=>{try{return fs.lstatSync(link).isSymbolicLink();}ca
   assert(fs.lstatSync(link).isSymbolicLink(), 'Never replace a runtime directory');
   fs.renameSync(link,link+'.flat-acceptance');
 }
-const loader=path.join(link,PNPM_ENTRY);
+let loader=path.join(link,PNPM_ENTRY);
 assert(!fs.existsSync(loader), 'Missing-loader control must fail before repair');
 const result=ensureAppRuntimeLink(resources);
 assert.equal(result.ok,true,JSON.stringify(result));
-assert.equal(fs.realpathSync(link),fs.realpathSync(path.join(runtime,process.arch)));
+if (process.platform === 'win32') {
+  assert.equal(result.type,'sibling_runtime');
+  assert(!fs.lstatSync(link,{throwIfNoEntry:false}));
+  loader=path.join(runtime,process.arch,PNPM_ENTRY);
+} else assert.equal(fs.realpathSync(link),fs.realpathSync(path.join(runtime,process.arch)));
 const version=execFileSync(process.execPath,['--expose-internals',loader,'--version'],{env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},encoding:'utf8',timeout:30000}).trim();
 assert.match(version,/^\d+\.\d+\.\d+/);
 console.log(JSON.stringify({arch:process.arch,electron:process.versions.electron,pnpm:version,layout:'runtime/'+process.arch,loaderExecuted:true},null,2));

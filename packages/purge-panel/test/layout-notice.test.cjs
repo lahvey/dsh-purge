@@ -117,3 +117,54 @@ test("only a confirmed Web target without desktop evidence or failures gets a ne
     assert.doesNotMatch(render(info), /不适用（Web 宿主）/);
   }
 });
+
+test("failed archive handoff distinguishes measured startup from unknown entry", () => {
+  for (const state of ["archive_entry", "unknown_runtime"]) {
+    const result = renderToStaticMarkup(
+      React.createElement(LayoutNotice, {
+        info: {
+          host_layout: {
+            state,
+            process: { matches_target: state === "archive_entry" },
+            disk: { archive_exists: true },
+          },
+          asar_still_sealed: true,
+          asar_handoff: { phase: "failed", detail: "ETIMEDOUT" },
+        },
+      }),
+    );
+    assert.match(result, /换包未完成/);
+    assert.match(result, /ETIMEDOUT/);
+    assert.match(
+      result,
+      state === "archive_entry" ? /从 app.asar 启动/ : /无法确认已加载/,
+    );
+    assert.doesNotMatch(result, /换包完成/);
+  }
+});
+
+test("Liangshen drift remains visible alongside a successfully patched copy", () => {
+  const render = (liangshen_prompt) =>
+    renderToStaticMarkup(
+      React.createElement(sandbox.module.exports.LiangshenNotice, {
+        info: { liangshen_prompt },
+      }),
+    );
+  assert.equal(render({ status: "missing", files: [] }), "");
+  const html = render({
+    status: "pattern_miss",
+    ok: false,
+    files: [
+      { file: "a/minimal-prompt.mjs", status: "already" },
+      {
+        file: "b/minimal-prompt.mjs",
+        status: "pattern_miss",
+        error: "<changed>",
+      },
+    ],
+  });
+  assert.match(html, /过滤条件不匹配/);
+  assert.match(html, /b\/minimal-prompt.mjs/);
+  assert.match(html, /&lt;changed&gt;/);
+  assert.match(html, /已写入/);
+});

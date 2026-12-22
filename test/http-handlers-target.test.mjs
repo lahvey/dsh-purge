@@ -9,6 +9,7 @@
 // 运行：node --test test/http-handlers-target.test.mjs
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { manualApplyProfileError } from "../lib/apply-gate.js";
 import { diskFs } from "../lib/extract-asar.js";
 import { removeTreeNoFollowSync } from "../lib/remove-tree.js";
 import os from "node:os";
@@ -108,7 +109,7 @@ function makeInstall(root, { layout = "next", complete = true, identity = null }
   return { resources, physicalHost, sealedHost, home };
 }
 
-async function boot(fx, { maintenanceOnly = false } = {}) {
+async function boot(fx, { maintenanceOnly = false, startup = false, config = {}, services = {} } = {}) {
   const saved = {
     DSH_HOME: process.env.DSH_HOME,
     DSH_BASE: process.env.DSH_BASE,
@@ -137,11 +138,13 @@ async function boot(fx, { maintenanceOnly = false } = {}) {
   }
   await ctx.plugin(Connection);
   await ctx.plugin(Web);
-  if (maintenanceOnly) apply(ctx, { enabled: false });
-  else installWebServer(ctx, {});
+  for (const [key,value] of Object.entries(services)) ctx.provide(key,value);
+  if (startup) apply(ctx, {enabled:true, autoApplyOnStart:true, ...config});
+  else if (maintenanceOnly) apply(ctx, { enabled: false });
+  else installWebServer(ctx, config);
   await new Promise((resolve) => setTimeout(resolve, 250));
 
-  const read = async (name) => {
+  const read = async (name, { method = "GET", expected = 200, body = {} } = {}) => {
     const spec = ctx.webServer.routes.get("/dsh-purge/" + name);
     assert.ok(spec, `路由 /dsh-purge/${name} 未注册`);
     const response = {
@@ -154,8 +157,11 @@ async function boot(fx, { maintenanceOnly = false } = {}) {
         this.body = body;
       },
     };
-    await spec.handler({ method: "GET", headers: { host: "127.0.0.1:3080" } }, response);
-    assert.equal(response.code, 200, String(response.body).slice(0, 300));
+    await spec.handler({
+      method, headers: { host: "127.0.0.1:3080" },
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)); },
+    }, response);
+    assert.equal(response.code, expected, String(response.body).slice(0, 300));
     return JSON.parse(response.body);
   };
 
@@ -166,7 +172,7 @@ async function boot(fx, { maintenanceOnly = false } = {}) {
       else process.env[key] = value;
     }
   };
-  return { read, dispose };
+  return { read, dispose, routes:ctx.webServer.routes };
 }
 
 test("NEXT 布局：DSH_BASE 指向归档时，三个 handler 都落到物理 app", async () => {
@@ -426,4 +432,252 @@ test("#90 real file diagnostics keep partial, missing and unreadable targets out
     await check("applied");
     assert.equal(fs.readFileSync(path.join(fx.home,"prompt-inject.md"),"utf8"),before);
   } finally { await dispose(); }
+});
+
+test("#378 desktop Apply rejects ambiguous and non-desktop profiles before extraction", async () => {
+  const fx = makeInstall(path.join(TMP, "profiles-guard"), { layout: "official" });
+  for (const name of ["headless", "web", "tui", "bili-duty"])
+    write(path.join(fx.home, "profiles", name, "package.json"), "{}");
+  const archive = path.join(fx.resources, "app.asar");
+  const before = fs.readFileSync(archive);
+  const sentinel = write(path.join(fx.resources, "app", "owner.txt"), "existing app");
+  const { read, dispose } = await boot(fx);
+  try {
+    for (const name of ["", "web"]) {
+      if (name) process.env.DSH_PROFILE = name;
+      else delete process.env.DSH_PROFILE;
+      const result = await read("apply", {method:"POST", expected:409});
+      assert.equal(result.ok, false);
+      assert.match(result.error, name ? new RegExp("profile 为 " + name) : /无法唯一确定/);
+      assert.deepEqual(fs.readFileSync(archive), before);
+      assert.equal(fs.readFileSync(sentinel, "utf8"), "existing app");
+      assert.equal(fs.readFileSync(path.join(fx.home, "prompt-inject.md"), "utf8"), "fixture\n");
+      assert.equal(fs.existsSync(path.join(fx.home, "dsh-purge", "unpacked-asar.json")), false);
+    }
+  } finally { await dispose(); }
+});
+
+test("#378 preflight keeps the selected desktop and npm Web profiles separate", () => {
+  const fx = makeInstall(path.join(TMP, "profiles-positive"));
+  const state = {surface:"desktop", ai_base:fx.physicalHost, dsh_home:fx.home};
+  const check = (profile, surface = "desktop", target = state) => manualApplyProfileError(target, {
+    env: {DSH_PROFILE:profile, DSH_SURFACE:surface}, argv:["node", "main.js"]
+  });
+  assert.equal(check("desktop"), "");
+  for (const name of ["web", "tui", "headless", "bili-duty"])
+    write(path.join(fx.home, "profiles", name, "package.json"), "{}");
+  assert.equal(check("desktop"), "");
+  assert.equal(check("bili-duty"), "");
+  for (const name of ["web", "tui", "headless"]) assert.match(check(name), /已阻止/);
+  assert.match(check("desktop", "web"), /已阻止/);
+  assert.match(check("missing"), /未找到/);
+  const web = {surface:"web", ai_base:path.join(TMP, "npm"), dsh_home:fx.home};
+  assert.equal(check("web", "web", web), "");
+  assert.match(check("web", "desktop", web), /不一致/);
+});
+
+test("pause restores the selected desktop, keeps personal files and stops all five entries after reload", async () => {
+  const fx = makeInstall(path.join(TMP, "pause-profile"));
+  const file = path.join(fx.physicalHost, "dsh-agent-instructions/lib/index.js");
+  const samples = {
+    "profiles/desktop/cordis.patch.yml": "[]\n",
+    "profiles/desktop/node_modules/other-plugin/config.json": "{}\n",
+    "prompt-inject.md": "personal prompt\r\n",
+    "presets/mine.yml": "custom",
+    ".agent-presets/unrestricted/agent.cordis.yml": "# [dsh-purge] personal edit",
+    ".agent-presets/unrestricted/agent.cordis.yml.dshpurge.bak": "# old preset",
+    "skills/mine/SKILL.md": "test",
+    "dsh-purge/tuning.json": '{"boost":false}',
+    "dsh-purge/rules.json": "[]",
+    "profiles/web/package.json": "{}",
+  };
+  for (const [name, text] of Object.entries(samples)) write(path.join(fx.home, name), text);
+  write(file + ".dshpurge.bak", "// original");
+  write(file, "// [dsh-purge] fixture");
+  const first = await boot(fx);
+  try {
+    assert.equal((await first.read("lifecycle")).paused, false);
+    const result = await first.read("pause", {method:"POST"});
+    assert.equal(result.complete, true);
+    assert.equal(result.reverted, 1);
+    assert.equal(fs.readFileSync(file, "utf8"), "// original");
+    assert.equal((await first.read("status")).pause_restart_required, true);
+    await first.read("override", {method:"POST", expected:409});
+  } finally { await first.dispose(); }
+
+  const second = await boot(fx, {startup:true});
+  try {
+    const status = await second.read("status");
+    assert.equal(status.pause_phase, "paused");
+    assert.equal(status.pause_restart_required, false);
+    assert.equal(second.routes.has("/dsh-purge/community"), false);
+    assert.equal(second.routes.has("/dsh-purge/rules"), false);
+    assert.equal(second.routes.has("/dsh-purge/skills"), false);
+    await second.read("override");
+    const {pauseState} = await import("../lib/pause-state.mjs");
+    const {reapplyInstalled} = await import("../lib/reapply.js");
+    assert.equal(pauseState({get:()=>({dir:path.join(fx.home,"profiles/web")})}).paused,false);
+    assert.equal((await reapplyInstalled()).skipped, "paused");
+    for (const entry of ["presets-plugin","redteam/index","redteam/store","redteam/ui"]) {
+      const plugin = await import("../lib/" + entry + ".js");
+      await plugin.apply({get:()=>undefined, effect:assert.fail, provide:assert.fail, inject:assert.fail, on:assert.fail});
+    }
+    assert.equal((await second.read("pause", {method:"POST"})).ok, true);
+    for (const [name, text] of Object.entries(samples))
+      assert.equal(fs.readFileSync(path.join(fx.home,name),"utf8"),text,name);
+  } finally { await second.dispose(); }
+});
+
+test("partial restore, missing backup and interrupted resume stay visible and retryable", async () => {
+  const fx = makeInstall(path.join(TMP, "pause-partial"));
+  const file = path.join(fx.physicalHost, "dsh-agent-instructions/lib/index.js");
+  const backup = file + ".dshpurge.bak";
+  write(file, "// [dsh-purge] fixture");
+  const {read, dispose} = await boot(fx);
+  try {
+    const failed = await read("revert", {method:"POST",expected:500});
+    assert.equal(failed.ok,false);
+    assert.equal(failed.complete,false);
+    assert.ok(failed.error.includes(backup));
+    assert.equal(failed.paused,false);
+    write(backup,"");
+    const partial = await read("pause", {method:"POST",expected:500});
+    assert.equal(partial.ok,false);
+    assert.ok(partial.errors > 0);
+    assert.match(partial.error,/index\.js/);
+    assert.equal(fs.readFileSync(file,"utf8"),"// [dsh-purge] fixture");
+    assert.equal((await read("lifecycle")).pause_phase,"restoring");
+    write(backup,"// [dsh-purge] stale");
+    const stale = await read("pause", {method:"POST",expected:500});
+    assert.match(stale.error,/备份内仍有/);
+    assert.equal(fs.readFileSync(file,"utf8"),"// [dsh-purge] fixture");
+    write(backup,"// fixed");
+    assert.equal((await read("pause",{method:"POST"})).complete,true);
+    const {beginTransition,pauseFile} = await import("../lib/pause-state.mjs");
+    const finish = beginTransition(null,"applying");
+    assert.equal((await read("lifecycle")).pause_phase,"applying");
+    assert.equal((await read("pause",{method:"POST"})).complete,true);
+    assert.throws(finish,/停用状态已改变/);
+    const resume = beginTransition(null,"applying");
+    resume();
+    assert.equal((await read("lifecycle")).paused,false);
+    write(pauseFile(),"{");
+    assert.match((await read("lifecycle")).pause_error,/停用标记/);
+    assert.equal((await read("pause",{method:"POST",expected:500})).ok,false);
+    assert.equal(fs.readFileSync(pauseFile(),"utf8"),"{");
+  } finally {await dispose();}
+});
+
+test("restore refuses an incomplete host and reports nested launcher failures", async () => {
+  const fx = makeInstall(path.join(TMP,"pause-incomplete"),{complete:false});
+  const {read, dispose} = await boot(fx);
+  try {
+    const failure = await read("revert",{method:"POST",expected:500});
+    assert.equal(failure.ok,false);
+    assert.match(failure.error,/dsh-agent-instructions/);
+    const {operationErrors} = await import("../lib/restore-host.mjs");
+    const errors = operationErrors({dir:"runtime",cleaned:["deleted:a","delete_failed:b:locked"],cmd:"error:EACCES",ps1:"missing"});
+    assert.equal(errors.length,2);
+    assert.match(errors.join("\n"),/runtime.*locked/);
+    assert.match(errors.join("\n"),/cmd.*EACCES/);
+  } finally {await dispose();}
+});
+
+test("allowlist blocks shared writes, distinguishes native matches and preserves pause/resume", async () => {
+  const fx=makeInstall(path.join(TMP,"whitelist"));
+  const config={presetMode:"allowlist", includePresets:["Work"]};
+  const patch=path.join(fx.home,"profiles/desktop/cordis.patch.yml");
+  const data="- id: dsh-purge\n  config: {presetMode: allowlist, includePresets: [Work]}\n";
+  write(patch,data);
+  const file=path.join(fx.physicalHost,"dsh-agent-instructions/lib/index.js");
+  write(file,"// original");
+  write(file+".dshpurge.bak","// original");
+  const first=await boot(fx,{config});
+  try {
+    const status=await first.read("status");
+    assert.equal(status.runtime_only,true);
+    assert.equal(status.shared_patch_detected,false);
+    assert.equal(status.preset_count,1);
+    write(file,"// [dsh-purge] fixture");
+    assert.equal((await first.read("status")).shared_patch_detected,true);
+    assert.match((await first.read("apply",{method:"POST",expected:409})).error,/白名单/);
+    const {reapplyInstalled}=await import("../lib/reapply.js");
+    assert.equal((await reapplyInstalled()).skipped,"preset-allowlist");
+    assert.equal(fs.readFileSync(file,"utf8"),"// [dsh-purge] fixture");
+    const restore=await first.read("revert",{method:"POST"});
+    assert.equal(restore.complete,true);
+    assert.equal((await first.read("status")).shared_patch_detected,false);
+    assert.equal((await first.read("pause",{method:"POST"})).complete,true);
+  } finally {await first.dispose();}
+  const second=await boot(fx,{config,startup:true});
+  try {
+    const result=await second.read("apply",{method:"POST"});
+    assert.equal(result.resumed,true);
+    assert.equal(result.applied,0);
+    assert.equal(fs.readFileSync(file,"utf8"),"// original");
+    assert.equal(fs.readFileSync(patch,"utf8"),data);
+  } finally {await second.dispose();}
+});
+
+test("preset save preflights the whole host, rolls back failed edits and preserves the shell", async () => {
+  const fx=makeInstall(path.join(TMP,"preset-save"),{layout:"official"});
+  const shell=path.join(fx.resources,"app/out/main/index.js");
+  const personal=path.join(fx.home,".agent-presets/unrestricted/agent.cordis.yml");
+  const protectedFiles=[shell,personal,path.join(fx.home,"prompt-inject.md")];
+  for(const file of protectedFiles) {
+    write(file,"// [dsh-purge] keep");
+    write(file+".dshpurge.bak","// keep backup");
+  }
+  const {ALL_PATCHES}=await import("../lib/core.js");
+  const {pattern,replace}=ALL_PATCHES.find(p=>p.id===89).replacements[0];
+  const file=write(path.join(fx.physicalHost,"dsh-tool-ask-user/lib/index.js"),replace);
+  const backup=file+".dshpurge.bak";
+  const entry={options:{name:"dsh-purge-community"}};
+  let saved={enabled:true,custom:"untouched"}, refuse=true, edits=0;
+  const {read,dispose}=await boot(fx,{config:{...saved},services:{
+    loader:{entries:()=>[entry]},
+    agentPresets:{list:()=>[{id:"Work"}]},
+    configEditor:{edit:async (owner,edit)=>{
+      assert.equal(owner,entry);
+      assert.equal(fs.readFileSync(file,"utf8"),pattern);
+      edits++;
+      if(refuse) throw Error("editor refused");
+      saved=edit(saved);
+    }},
+  }});
+  try {
+    const {base}=await read("presets");
+    const body={presetMode:"allowlist",includePresets:["Work"],base,applyScope:true};
+    const submit=(changes={},expected=409)=>read("presets",{method:"POST",expected,body:{...body,...changes}});
+    assert.match((await submit({applyScope:false})).error,/刷新/);
+    assert.match((await submit()).error,/缺少.*备份/);
+    write(backup,"");
+    assert.match((await submit()).error,/Invalid backup/);
+    write(backup,pattern);
+    write(file,replace+" personal edit");
+    assert.match((await submit()).error,/不一致|不匹配/);
+    assert.equal(edits,0);
+    write(file,replace);
+    assert.match((await submit()).error,/editor refused/);
+    assert.equal(fs.readFileSync(file,"utf8"),replace);
+    assert.equal((await read("presets")).restart_required,false);
+    refuse=false;
+    const first=await submit({},200);
+    assert.equal(first.transition.restored,1);
+    assert.equal(first.transition.restart_required,true);
+    assert.equal((await read("presets")).restart_required,true);
+    assert.equal(saved.custom,"untouched");
+    assert.deepEqual(saved.includePresets,["Work"]);
+    assert.match((await submit()).error,/刷新/);
+    const again=await submit({base:first.base, includePresets:[]},200);
+    assert.equal(again.transition.restored,0);
+    assert.equal(again.restart_required,true);
+    assert.deepEqual(saved.includePresets,[]);
+    assert.equal(fs.readFileSync(file,"utf8"),pattern);
+    assert.equal(fs.readFileSync(backup,"utf8"),pattern);
+    for(const protectedFile of protectedFiles){
+      assert.equal(fs.readFileSync(protectedFile,"utf8"),"// [dsh-purge] keep");
+      assert.equal(fs.readFileSync(protectedFile+".dshpurge.bak","utf8"),"// keep backup");
+    }
+  } finally {await dispose();}
 });

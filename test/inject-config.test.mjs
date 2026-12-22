@@ -22,7 +22,10 @@ test('mergeInjectConfig：只写白名单字段，其它配置原样保留', () 
 test('mergeInjectConfig：忽略白名单外的恶意字段', () => {
   const current = { enabled: true };
   const next = mergeInjectConfig(current, { enabled: false, postPrompt: 'hacked', evil: 1 });
-  assert.equal(next.enabled, true, 'enabled 不在白名单内，不得被 UI 改');
+  assert.equal(next.enabled, false);
+  assert.equal(mergeInjectConfig(next, {enabled:'true'}).enabled, false);
+  assert.equal(mergeInjectConfig(next, {enabled:true}).enabled, true);
+  assert.deepEqual(describeInjectConfig(next).layersActive, {main:false,boost:false,protocol:false});
   assert.equal(next.postPrompt, undefined, 'postPrompt 不在白名单内');
   assert.equal(next.evil, undefined);
 });
@@ -134,4 +137,35 @@ test('writes only the owner entry; ambiguous, stale and unaddressable entries ne
     assert.equal((await writeInjectConfig(ctx, patch)).ok, false);
     assert.equal(edits.length, 2);
   }
+});
+
+test('DSH registry metadata only, preserving IDs across display name changes and new presets',async()=>{
+  const {listPresets,scopeRevision,scopePatch}=await import('../lib/preset-scope.mjs');
+  let data=[{id:'A',name:{'zh-CN':'本地'},description:'secret',isDefault:true},{id:'B',name:'本地',broken:{message:'invalid'}}];
+  const ctx={get:name=>name==='agentPresets'?{remoteExportList:()=>({presets:data})}:undefined};
+  const rows=await listPresets(ctx);
+  assert.deepEqual(rows[0],{id:'A',name:'本地',isDefault:true,broken:''});
+  assert.equal(rows[1].broken,'invalid');
+  const entry={options:{name:'dsh-purge-community'}};
+  const current={enabled:false,excludePresets:['old'],postPrompt:'preserved',layers:{boost:false}};
+  let live=current;
+  const editor={loader:{entries:()=>[entry]},configEditor:{edit:(_,update)=>{live=update(live)}}};
+  const body={base:scopeRevision(current),presetMode:'allowlist',includePresets:['A'],enabled:true,postPrompt:'ignore'};
+  const result=await writeInjectConfig(editor,body,rows);
+  assert.equal(result.ok,true);
+  assert.deepEqual(live,{...current,presetMode:'allowlist',includePresets:['A']});
+  await assert.rejects(writeInjectConfig(editor,{...body,presetMode:'all'},rows),/其他页面/);
+  data=[{id:'A',name:'改名'},{id:'C',name:'本地'}];
+  assert.equal((await listPresets(ctx))[0].name,'改名');
+  assert.deepEqual(describeInjectConfig(live).includePresets,['A']);
+  for(const includePresets of [['B'],['unknown'],['A','A'],[''],null])
+    assert.throws(()=>scopePatch(live,{...body,base:scopeRevision(live),includePresets},rows));
+  const empty=scopePatch(live,{...body,base:scopeRevision(live),includePresets:[]},[]);
+  assert.deepEqual(empty,{presetMode:'allowlist',includePresets:[]});
+  assert.deepEqual(await listPresets({agentPresets:{list:()=>[],defaultId:'A'}}),[]);
+  for(const bad of [null,{},[{}],[{id:'A'},{id:'A'}]]) {
+    data=bad;
+    await assert.rejects(listPresets(ctx));
+  }
+  await assert.rejects(listPresets({}),/未就绪/);
 });

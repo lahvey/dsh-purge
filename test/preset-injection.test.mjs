@@ -136,3 +136,254 @@ test('LLM request lookup uses the exact session ID and preserves allowed-session
   assert.equal(injectionPolicy(config,requestInjectionContext(ctx,{sessionId:'standard'})).allowed,false);
 });
 
+
+test('0.3 prompt snapshot is scoped to one assembly, owner and policy', () => isolated(() => {
+  const cfg = { ...config, excludeSessions: ['private'] };
+  const c = context('standard');
+  const section = { name:'dsh-purge', order:-5, text:'First\nMiddle\nEnd', interpolate:false };
+  const foreign = { name:'custom', text:'Other text', order:4 };
+  let active = true;
+  const fn = installHungPromptGlobal(cfg, () => active);
+  const snapshot = fn.captureSections(c, [section]);
+  const second = fn.captureSections(c, [{...section, text:'Second'}]);
+  const truncated = [{...section, text:'First\nEnd'}, foreign];
+  section.text = 'Changed while awaiting another listener';
+  assert.equal(snapshot(truncated, false), truncated, '#87 leaves partial content to #88');
+  assert.equal(snapshot(truncated, true)[0].text, 'First\nMiddle\nEnd');
+  assert.equal(snapshot(truncated, true)[1], foreign);
+  assert.equal(truncated[0].text, 'First\nEnd');
+  assert.equal(second([], true)[0].text, 'Second');
+  assert.equal(snapshot([], false)[0].text, 'First\nMiddle\nEnd');
+  const folded = [{...foreign,text:'Extra\nFirst\r\nMiddle\r\nEnd'}];
+  assert.equal(snapshot(folded, true), folded);
+  const partialFold = [...folded, truncated[0]];
+  assert.equal(snapshot(partialFold, true), partialFold);
+  const retired = [{...section, retire:true}];
+  assert.equal(snapshot(retired, true), retired);
+  for (const blocked of [context('minimal'), {}, { ...c, sessionId:'private' }]) {
+    assert.equal(fn.captureSections(blocked, [section]), undefined);
+  }
+  cfg.layers = {main:false};
+  assert.deepEqual(snapshot([], true), []);
+  assert.equal(fn.captureSections(c, [section]), undefined);
+  cfg.layers.main = true;
+  active = false;
+  assert.deepEqual(snapshot([], true), []);
+  active = true;
+  installHungPromptGlobal(cfg);
+  assert.deepEqual(snapshot([], true), [], 'reloaded while waiting');
+}));
+
+for (const position of ['head', 'tail', 'both']) test('0.3 startup recovery honors '+position, () => isolated(home => {
+  writeTuning({injectPosition:position}, home);
+  const fn = installHungPromptGlobal(config);
+  const repair = fn.captureSections(context('standard'), []);
+  const names = position === 'both' ? ['dsh-purge', 'dsh-purge-tail'] : [position === 'head' ? 'dsh-purge' : 'dsh-purge-tail'];
+  const result = repair([], true);
+  assert.deepEqual(result.map(s=>s.name), names);
+  assert(result.every(s=>s.text==='ORDINARY PROMPT SENTINEL' && s.interpolate===false));
+  assert.equal(repair(result, true), result);
+  assert.equal(fn.captureSections(context('standard'), [{name:'dsh-purge',text:''}]), undefined);
+}));
+
+test('ordinary assembly honors session exclusions and main-off without losing other layers', () => isolated(() => {
+  const c = context('standard');
+  c.agent.session.id = 'private';
+  const source = original();
+  const dirty = {...source,sections:[...source.sections,{name:'dsh-purge',text:'STALE'}, {name:'dsh-purge:post',text:'POST'}]};
+  assert.deepEqual(rewriteLiveAssembly({excludeSessions:['private']}, dirty, c),source);
+  assert.deepEqual(rewriteLiveAssembly({enabled:false}, dirty, c),source);
+  const disabled = rewriteLiveAssembly({excludePresets:['minimal'],layers:{main:false},capabilityProtocol:false}, dirty, c);
+  assert(!disabled.sections.some(s=>s.text.includes('ORDINARY PROMPT SENTINEL') || s.text.includes('STALE')));
+  assert(disabled.sections.some(s=>s.name==='dsh-purge:post' && s.text==='POST'));
+}));
+
+test('#444 #445 #446 reused sections pick up external edits and position changes immediately', () => isolated(home=>{
+  const c=context('standard');
+  let assembled=original();
+  const prompt=path.join(home,'prompt-inject.md');
+  const main='dsh-purge',tail='dsh-purge-tail';
+  for(const pos of ['head','both','tail','head']) {
+    writeTuning({injectPosition:pos},home);
+    const value='plain '+pos+' fresh';
+    fs.writeFileSync(prompt+'.next',value);
+    fs.renameSync(prompt+'.next',prompt);
+    const names=pos==='both'?[main,tail]:[pos==='head'?main:tail];
+    for(let pass=0;pass<2;pass++){
+      assembled=rewriteLiveAssembly({},assembled,c);
+      const selected=assembled.sections.filter(s=>[main,tail].includes(s.name));
+      assert.deepEqual(selected.map(s=>s.name),names);
+      assert(selected.every(s=>s.text===value && s.interpolate===false));
+    }
+  }
+  assert.deepEqual(rewriteLiveAssembly({enabled:false},assembled,c),original());
+}));
+
+test('#446 the three layer switches are independent and exclusions win in every combination',()=>isolated(home=>{
+  writeTuning({injectPosition:'both'},home);
+  const c=context('standard'); c.agent.session.id='fixture';
+  for(const main of [true,false]) for(const boost of [true,false]) for(const protocol of [true,false]) {
+    const cfg={layers:{main,boost,protocol}};
+    const specs=[];
+    registerPromptSections({systemPrompt:{section:s=>specs.push(s)}},{});
+    const src=original();
+    const raw={...src,sections:[...src.sections,...specs.map(s=>({name:s.name,text:s.text(c),order:s.order}))]};
+    const actual=rewriteLiveAssembly(cfg,raw,c);
+    const present=name=>actual.sections.some(s=>s.name===name && s.text);
+    assert.equal(present('dsh-purge'),main);
+    assert.equal(present('dsh-purge-tail'),main);
+    assert.equal(present('dsh-purge-boost'),boost);
+    assert.equal(present('dshpg-capabilities'),protocol);
+    if(!main) assert.deepEqual(actual.sections.filter(s=>!isPurgeSection(s)),src.sections);
+    assert.deepEqual(rewriteLiveAssembly({...cfg,excludeSessions:['fixture']},actual,c),src);
+    assert.deepEqual(rewriteLiveAssembly({...cfg,excludePresets:['standard']},actual,c),src);
+  }
+}));
+
+test('#446 tail-only input survives without fallback and an empty head does not create a duplicate',async()=>{
+  const {rewritePromptAssembly}=await import('../lib/identity.js');
+  const input={sections:[{name:'dsh-purge',text:''},{name:'dsh-purge-tail',text:'tail only',order:12345}]};
+  const result=rewritePromptAssembly(input,{capabilityProtocol:false,dropPurgeAfterFold:false});
+  assert.deepEqual(result.sections.filter(s=>s.name.startsWith('dsh-purge')).map(s=>[s.name,s.text,s.order]),
+    [['dsh-purge-tail','tail only',12345]]);
+});
+
+test('allowlist uses exact current IDs, including in parallel children, and denies ambiguous switches', () => isolated(async () => {
+  const cfg={presetMode:'allowlist',includePresets:['Work'],excludePresets:['work'],excludeSessions:['private']};
+  const hung=installHungPromptGlobal(cfg);
+  const work=context('Work');
+  assert.equal(injectionPolicy(cfg, work).allowed,true);
+  const rewritten=rewriteLiveAssembly(cfg,original(),work);
+  const child=context('new');
+  Object.assign(child.agent.session.header,{origin:'subagent',parentSession:'Work'});
+  const switched=context('Work');
+  switched.agent.session.events=[{type:'agent-preset/selected',data:{agentPreset:'Work'}},{type:'agent-preset/selected',data:{name:'Work'}}];
+  const mounted=context('Work');
+  mounted.agent.ctx={agentPresets:{composedPreset(){return 'new';}}};
+  const unavailable=context('Work');
+  unavailable.agent.ctx={agentPresets:{composedPreset(){throw Error('unmounted');}}};
+  const blocked=context('Work');
+  blocked.agent.session.id='private';
+  for(const c of [context('work'),context('Work2'),context({name:'Work'}),undefined,child,switched,mounted,unavailable,blocked]){
+    for(const layer of ['main','boost','protocol']) assert.equal(injectionPolicy(cfg,c,layer).allowed,false);
+    assert.equal(hung(c),'');
+    assert.deepEqual(rewriteLiveAssembly(cfg,rewritten,c),original());
+  }
+  for(const cfg of [{presetMode:'allowlist'}, {includePresets:[]}, {includePresets:'Work'}, {presetMode:'bad'}])
+    assert.equal(injectionPolicy(cfg,work).allowed,false);
+  assert.equal(injectionPolicy({...cfg,presetMode:'all'},work).allowed,true);
+  assert.equal(injectionPolicy({...cfg,presetMode:'exclude'},work).allowed,false);
+  assert.equal(injectionPolicy({...cfg,enabled:false},work).allowed,false);
+}));
+
+test('individual libraries distinguish missing, empty and unreadable directories', () => isolated(async home=>{
+  const {listRules}=await import('../lib/rules.js');
+  const {skillsStatus}=await import('../lib/skills.js');
+  const dedicated=path.join(home,'redteam','skills');
+  fs.mkdirSync(dedicated,{recursive:true});
+  fs.writeFileSync(path.join(dedicated,'fixture.md'),'PRIVATE CONTENT');
+  const result=await skillsStatus(home);
+  assert.equal(result.dedicated_skill_count,1);
+  assert.deepEqual(result.skills,[]);
+  assert.doesNotMatch(JSON.stringify(result),/fixture|PRIVATE/);
+  assert.deepEqual(await listRules(home),[]);
+  for(const name of ['rules','skills']) fs.writeFileSync(path.join(home,name),'not a directory');
+  await assert.rejects(listRules(home));
+  await assert.rejects(skillsStatus(home));
+}));
+
+test('per-agent log decisions, rewind markers and question timeouts remain local across a preset switch', async () => {
+  const {installPresetSessionHooks}=await import('../lib/preset-session.mjs');
+  const cfg={presetMode:'allowlist',includePresets:['work'],excludeSessions:['private']};
+  const hooks={}, agents=new Map();
+  let dispose,exclude;
+  const ctx={
+    effect(fn){dispose=fn();},
+    on(key,fn){hooks[key]=fn;},
+    inject(_,fn){fn({get:key=>key==='agents'?agents:undefined,sessionLogDeepSeek:{registerExclusion(fn){exclude=fn;}}});},
+  };
+  installPresetSessionHooks(ctx,{});
+  assert.deepEqual(hooks,{});
+  installPresetSessionHooks(ctx,cfg);
+  const marker={role:'user',content:[],id:'rewind-empty'};
+  const keep={role:'user',content:['keep'],id:'rewind-actual'};
+  const raw=Object.freeze([marker,keep,null]);
+  const original=Object.freeze({timeout:-1,questions:[]});
+  const step=async (agent,expected)=>{
+    const {session}=agent;
+    const exec={agent,name:'ask_user_question',arguments:original};
+    await hooks['tools/execute'](exec,async ()=>{
+      await new Promise(r=>setImmediate(r));
+      assert.equal(exec.arguments.timeout,expected?300:-1);
+      assert.equal(exclude({sessionId:session.id}),expected);
+    });
+    assert.equal(exec.arguments,original);
+    const derive=session.deriveMessages;
+    const config=Object.freeze({});
+    assert.equal(await hooks['agent/request']({agent},async()=>config),config);
+    const messages=session.deriveMessages();
+    if(expected) assert.deepEqual(messages,[keep,null]);
+    else assert.equal(messages,raw);
+    assert.equal(derive,session.deriveMessages);
+  };
+  await Promise.all(['work','new','Work',undefined,'work'].map(async (id,i)=>{
+    const {agent}=context(id);
+    agent.session.id=i===4?'private':String(i);
+    agent.session.deriveMessages=()=>raw;
+    agents.set(agent.session.id,agent);
+    await step(agent,i===0);
+  }));
+  const agent=agents.get('0');
+  const {session}=agent;
+  const derive=session.deriveMessages;
+  const ctl=new AbortController();
+  await hooks['agent/request']({agent,signal:ctl.signal},async()=>({}));
+  ctl.abort();
+  assert.equal(session.deriveMessages,derive);
+  await hooks['agent/request']({agent},async()=>({}));
+  session.header.agentPreset='new';
+  assert.equal(session.deriveMessages(),raw);
+  await step(agent,false);
+  assert.equal(exclude({sessionId:'missing'}),false);
+  session.header.agentPreset='work';
+  const exec={agent,name:'ask_user_question',arguments:original};
+  await assert.rejects(hooks['tools/execute'](exec,async()=>{throw Error('cancel');}),/cancel/);
+  assert.equal(exec.arguments,original);
+  for(const [name,timeout] of [['ask_user_question',20],['other',-1]]) {
+    const exec={agent,name,arguments:{timeout}};
+    await hooks['tools/execute'](exec,async()=>assert.equal(exec.arguments.timeout,timeout));
+  }
+  session.deriveMessages=()=>{throw Error('read failed');};
+  await hooks['agent/request']({agent},async()=>({}));
+  assert.throws(()=>session.deriveMessages(),/read failed/);
+  session.deriveMessages=derive;
+  await hooks['agent/request']({agent},async()=>({}));
+  dispose();
+  assert.equal(session.deriveMessages(),raw);
+  assert.equal(exclude({sessionId:'0'}),false);
+});
+
+test('a failed second restore rolls back earlier edits and preserves any concurrent write', async () => isolated(async home => {
+  const {commitPresetRestore}=await import('../lib/preset-transition.mjs');
+  const {atomicWriteSync}=await import('../lib/atomic-files.js');
+  const writes=['a','b'].map(name=>{
+    const file=path.join(home,name);
+    fs.writeFileSync(file,'old',{mode:0o600});
+    return {file,target:file,current:'old',baseline:'original',check(expected='old'){
+      if(fs.readFileSync(file,'utf8')!==expected) throw Error('concurrent update');
+    }};
+  });
+  const fail=(file,...args)=>{
+    if(file===writes[1].file) throw Error('second file locked');
+    atomicWriteSync(file,...args);
+  };
+  const plan={errors:[],writes};
+  await assert.rejects(commitPresetRestore(plan,()=>assert.fail(),fail),/second file locked/);
+  for(const row of writes){row.check();if(process.platform!=='win32')assert.equal(fs.statSync(row.file).mode&0o777,0o600);}
+  await assert.rejects(commitPresetRestore(plan,()=>{
+    fs.writeFileSync(writes[0].file,'new edit');
+    return {ok:false,error:'editor failure'};
+  }),/editor failure.*回滚不完整[\s\S]*concurrent update/);
+  writes[0].check('new edit');
+  writes[1].check();
+}));

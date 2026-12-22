@@ -1,6 +1,6 @@
 # 维护、迁移与恢复
 
-当前版本 **1.7.26-lahvey.2**。包名 `dsh-purge-community`，来源仅本仓库正式 GitHub Releases；保留内部 Cordis ID `dsh-purge`、HTTP `/dsh-purge/*` 及用户数据目录。主安装步骤与镜像故障决策树统一见 [安装指南](INSTALLATION.md)；[AGENTS.md](../AGENTS.md) 是 Agent 操作说明。
+当前版本 **1.8.20-lahvey.1**。包名 `dsh-purge-community`，来源仅本仓库正式 GitHub Releases；保留内部 Cordis ID `dsh-purge`、HTTP `/dsh-purge/*` 及用户数据目录。主安装步骤与镜像故障决策树统一见 [安装指南](INSTALLATION.md)；[AGENTS.md](../AGENTS.md) 是 Agent 操作说明。
 
 ## 发行版本号
 
@@ -14,7 +14,7 @@
 
 ## 兼容与操作边界
 
-已验证宿主目标为 Desktop 0.2.1-rc.1 / rc.2。缺失宿主布局时停止写入；其他版本标为未验证，组件版本不一致只报告。兼容状态不是“全部补丁已生效”的保证，使用 selfcheck/diagnose 逐条核对。安装器支持 Windows 入口不等于完整 Windows 补丁/UI 已验收。
+已验证宿主目标以[兼容矩阵](compatibility.md)为准，当前为 Desktop 0.3.0-rc.4；后续 0.3 版本只有组件名、成对版本和实际实现均通过核对才进入布局探针，证据不符即停止写入。其他版本标为未验证，组件版本不一致只报告。兼容状态不是“全部补丁已生效”的保证，使用 selfcheck/diagnose 逐条核对。安装器支持 Windows 入口不等于完整 Windows 补丁/UI 已验收。
 
 安装/更新、应用宿主补丁、重启是独立动作。安装前备份，应用宿主补丁前也备份；不因安装成功自动应用或重启。更新检查与自动安装分别设置，默认检查开、安装关，已有偏好继续保留。
 
@@ -111,3 +111,7 @@ profile 不存在/有多个且未明确选择时停止。Web/Headless 只用当�
 ## 1.6.75 安装布局、镜像与市场
 
 1.6.75 经维护者知悉 Windows 实机限制后批准发布。修复范围、真实运行证据及 Windows Defender 阻断见 [#130/#132/#137 验收记录](update-layout-130-132-137.md)。不能以组件测试或 pnpm 版本查询通过替代 Windows 完整安装、迁移、回滚通过。不要自动重启、清缓存或修改防护。
+
+### 请求省略工具列表时的兼容行为
+
+默认保留未声明工具列表的旧宿主返回的工具调用。只有确认所用适配器省略列表就表示没有工具时，才应在 `$DSH_HOME/dsh-purge/continue-retry.json` 设置布尔值 `"strictOmittedTools": true`，并保留文件内的其他设置。下次插件加载时生效。该选项只影响有会话 ID 的请求。请求和请求头都没有提供工具列表时，插件会滤除工具调用块，保留正文和用量。只剩空回复时会报告 `EMPTY_RESPONSE`。明确传入的空列表始终表示没有工具，非空列表始终允许工具调用。

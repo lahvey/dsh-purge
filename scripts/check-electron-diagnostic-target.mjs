@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { ALL_PATCHES } from "../lib/patches/index.mjs";
 
 const root = process.cwd();
 const binary = process.env.PURGE_ELECTRON_EXEC || "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness";
@@ -16,7 +17,7 @@ try {
   const files = {
     "package.json": JSON.stringify({name:"dsh-desktop",main:"./out/main/index.js",version:"0.14.0"}),
     "out/main/index.js": "// fixture",
-    "node_modules/@deepseek-ai/dsh-agent-instructions/lib/index.js": "// flat shell core",
+    "node_modules/@deepseek-ai/dsh-shell-tool/lib/index.js": "// native shell tool",
     "main.js": "// sealed old shell must not win",
     [`${relative}/dsh-desktop-host/package.json`]: '{"name":"@deepseek-ai/dsh-desktop-host","version":"0.2.1-rc.2"}',
     [`${relative}/dsh-desktop-host/lib/index.js`]: "// fixture",
@@ -41,7 +42,8 @@ try {
   fs.writeFileSync(path.join(resources, "app.asar"), Buffer.concat([prefix, ...buffers]));
   fs.mkdirSync(path.join(resources, "app/out/main"), {recursive:true});
   fs.writeFileSync(path.join(resources, "app/package.json"), JSON.stringify({main:"out/main/index.js"}));
-  fs.writeFileSync(path.join(resources, "app/out/main/index.js"), "// [dsh-purge] signal kill");
+  const hostExitPatch = ALL_PATCHES.find(({ id }) => id === 83);
+  fs.writeFileSync(path.join(resources, "app/out/main/index.js"), hostExitPatch.markers.map(marker => "// " + marker).join("\n"));
   const home = path.join(tmp, "home"), profile = path.join(home, "profiles/desktop");
   fs.mkdirSync(profile, {recursive:true});
   const preserved = {
@@ -58,9 +60,11 @@ try {
     import path from "node:path";
     const {diagnosticHost} = await import(${JSON.stringify(pathToFileURL(path.join(root,"lib/instance.js")).href)});
     const resources=process.env.PURGE_TEST_RESOURCES;
-    const target=path.join(resources,"app.asar/node_modules/@deepseek-ai");
+    const shell=path.join(resources,"app.asar/node_modules/@deepseek-ai");
+    const target=path.join(resources,"app.asar/dsh/node_modules/@deepseek-ai");
     const opts={env:{}, argv:[process.execPath,path.join(resources,"app.asar/out/main/index.js")],resourcesPath:resources};
     assert.equal(diagnosticHost(opts),target);
+    assert.equal(diagnosticHost({...opts,aiBase:shell}),target);
     assert.equal(diagnosticHost({...opts,aiBase:target}),target);
   `;
   execFileSync(binary,["--input-type=module","-e",checkSealed],{env:{...process.env,ELECTRON_RUN_AS_NODE:"1",DSH_HOME:home,PURGE_TEST_RESOURCES:resources}});

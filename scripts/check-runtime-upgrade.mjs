@@ -23,13 +23,20 @@ console.log('EVIDENCE '+temp);
 let originalLink;
 const result=await runInstallLifecycle({runtime,cli,legacy:previous,previous,archive,temp,scenarios:['community-upgrade'],
  beforeInstall(){
-  assert(fs.lstatSync(link).isSymbolicLink());
-  fs.renameSync(link,link+'.acceptance-good-'+Date.now());
+  if (fs.lstatSync(link,{throwIfNoEntry:false})) {
+    assert(fs.lstatSync(link).isSymbolicLink());
+    fs.renameSync(link,link+'.acceptance-good-'+Date.now());
+  } else assert.equal(process.platform,'win32');
   fs.symlinkSync(process.platform==='win32'?runtimeRoot:'../runtime',link,process.platform==='win32'?'junction':'dir');
   originalLink=fs.readlinkSync(link);
   assert(!fs.existsSync(path.join(link,PNPM_ENTRY)),'Before installer: old loader must be broken');
  },
  afterInstall(){
+  if (process.platform==='win32') {
+    assert(!fs.lstatSync(link,{throwIfNoEntry:false}));
+    assert(fs.readFileSync(cli,'utf8').includes('dirname(dirname(runtimeDir)), "runtime", "'+process.arch+'"'));
+    return;
+  }
   assert.equal(fs.realpathSync(link),fs.realpathSync(path.join(runtimeRoot,process.arch)));
   const backups=fs.readdirSync(path.dirname(link)).filter(n=>n.startsWith('runtime.dshpurge-link-'));
   assert(backups.some(n=>fs.readlinkSync(path.join(path.dirname(link),n))===originalLink));

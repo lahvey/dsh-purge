@@ -195,3 +195,60 @@ test(
     }
   },
 );
+
+for (const scenario of ["transient", "permanent", "empty", "unrelated", "deadline"]) {
+  test("macOS serialized quit probe: " + scenario, async (t) => {
+    const f = fixture();
+    t.after(() => f.close());
+    const { macHandoffWorker } = await import("../lib/macos-asar-handoff.js");
+    const { createRequire } = await import("node:module");
+    const { createHash } = await import("node:crypto");
+    const { runInNewContext } = await import("node:vm");
+    const require = createRequire(import.meta.url);
+    const statePath = f.asar + ".purge-handoff.json";
+    const token = "probe";
+    const lock = f.asar + ".rename-pending", backup = f.asar + ".backup";
+    const state = {
+      exe:f.exe, asar:f.asar, bundle:path.dirname(path.dirname(path.dirname(f.exe))),
+      token, backup, pollMs:scenario === "deadline" ? 6000 : 1, timeoutMs:5000,
+      archive_sha256:createHash("sha256").update("original archive").digest("hex"),
+    };
+    fs.writeFileSync(statePath, JSON.stringify(state));
+    fs.writeFileSync(lock,token);
+    let calls = 0;
+    const proc = {argv:["node","worker",statePath,token],pid:7788};
+    const execFileSync = (file) => {
+      assert.equal(file, "/bin/ps");
+      assert.equal(fs.readFileSync(f.asar, "utf8"), "original archive");
+      calls++;
+      if (scenario === "empty") return "";
+      if (scenario === "unrelated") return "22 /bin/sample\n";
+      if (scenario === "permanent" || calls === 1)
+        throw Object.assign(Error("spawnSync /bin/ps ETIMEDOUT"),{code:"ETIMEDOUT"});
+      return "7788 /test/helper\n" + (calls === 2 ? "11 " + f.exe + "\n" : "");
+    };
+    await runInNewContext("(" + macHandoffWorker.toString() + ")()", {
+      process:proc, setTimeout,
+      require: name => name === "node:child_process" ? {execFileSync} : require(name),
+    });
+    const result = JSON.parse(fs.readFileSync(statePath));
+    assert.equal(calls,scenario === "deadline" ? 1 : 3);
+    assert.equal(fs.existsSync(lock),false);
+    if (scenario === "deadline") {
+      assert.equal(result.phase,"expired");
+      assert.match(result.detail,/Timed out.*ETIMEDOUT/);
+      assert.equal(fs.readFileSync(f.asar,"utf8"),"original archive");
+      assert.equal(fs.existsSync(backup),false);
+    } else if (scenario === "transient") {
+      assert.equal(result.phase,"complete");
+      assert.equal(fs.readFileSync(backup,"utf8"),"original archive");
+      assert.equal(fs.existsSync(f.asar),false);
+    } else {
+      assert.equal(result.phase,"failed");
+      assert.match(result.detail,/无法确认 DSH 已完全退出/);
+      assert.match(result.detail,scenario === "permanent" ? /ETIMEDOUT/ : /Incomplete/);
+      assert.equal(fs.readFileSync(f.asar,"utf8"),"original archive");
+      assert.equal(fs.existsSync(backup),false);
+    }
+  });
+}

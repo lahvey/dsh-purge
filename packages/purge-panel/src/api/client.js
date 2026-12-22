@@ -87,9 +87,14 @@ export function apiTimeoutMs(p, init) {
   if (path.indexOf("/dsh-purge/skill") !== -1)
     return method === "POST" ? 120000 : 20000;
   // status 会在"应用"期间被后端的同步落盘阻塞，默认 20s 必然被 abort，界面只会显示"读取失败: timeout"。
+  if (path.includes("/dsh-purge/presets") && method === "POST") return 120000;
   if (path.indexOf("/dsh-purge/status") !== -1) return 60000;
   if (path.indexOf("/dsh-purge/apply") !== -1) return 240000;
-  if (path.indexOf("/dsh-purge/revert") !== -1) return 120000;
+  if (
+    path.indexOf("/dsh-purge/revert") !== -1 ||
+    path.indexOf("/dsh-purge/pause") !== -1
+  )
+    return 120000;
   if (path.indexOf("/dsh-purge/restart") !== -1) return 60000;
   return 20000;
 }
@@ -149,7 +154,11 @@ async function requestJson(p, init) {
         (data && (data.error || data.message)) || r.status + " " + r.statusText;
       throw Object.assign(
         apiError([message, ...runtimeDetails].join("\n"), r.status),
-        { runtimeDetails },
+        {
+          runtimeDetails,
+          needPrompt: responseNeedsPrompt(data),
+          hostBusy: data?.code === "host_busy",
+        },
       );
     }
     return data;
