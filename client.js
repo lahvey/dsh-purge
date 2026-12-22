@@ -16051,7 +16051,7 @@ function StatusStrip({ info }) {
       "span",
       { className: "dshpp-strip-item" },
       t("page.plugin"),
-      h("b", null, info?.plugin_version || "1.8.20-lahvey.1")
+      h("b", null, info?.plugin_version || "1.8.20-lahvey.2")
     )
   );
 }
@@ -16176,11 +16176,11 @@ function VersionNotice({ info }) {
   }
   const backend = info?.plugin_version;
   const base = (v) => String(v || "").split("-")[0].split("+")[0];
-  if (!backend || base(backend) === base("1.8.20-lahvey.1")) return null;
+  if (!backend || base(backend) === base("1.8.20-lahvey.2")) return null;
   return h(
     "p",
     { className: "dshpp-warn", role: "status" },
-    t("page.mismatch", { backend, panel: "1.8.20-lahvey.1" })
+    t("page.mismatch", { backend, panel: "1.8.20-lahvey.2" })
   );
 }
 function PurgePage() {
@@ -16222,7 +16222,7 @@ function PurgePage() {
           true ? h(
             "span",
             { className: "dshpp-page-ver" },
-            t("page.community") + "1.8.20-lahvey.1"
+            t("page.community") + "1.8.20-lahvey.2"
           ) : null
         )
       )
@@ -17403,7 +17403,7 @@ function NoticePage() {
 }
 function DetailSettings({ view } = {}) {
   if (view === "summary")
-    return h("span", null, "Purge \xB7 1.8.20-lahvey.1");
+    return h("span", null, "Purge \xB7 1.8.20-lahvey.2");
   return h("div", { className: "dshpp-detail-settings" }, h(NoticePage));
 }
 function PanelOverlays() {

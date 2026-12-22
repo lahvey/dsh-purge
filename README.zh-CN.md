@@ -12,7 +12,7 @@
 [![GitHub Forks](https://img.shields.io/github/forks/kingcharleslzy-ai/dsh-purge?style=flat&logo=github&label=Forks)](https://github.com/kingcharleslzy-ai/dsh-purge/forks)
 [![GitTrend 日榜第 18 名，2026 年 10 月 21 日](https://img.shields.io/static/v1?label=GitTrend%20Daily&message=%2318%20%C2%B7%202026-10-21&color=7354ad)](https://gittrend.io/repo/kingcharleslzy-ai/dsh-purge)
 
-当前版本 **1.8.20-lahvey.1** · 适配 **DSH Desktop 0.3.0-rc.4** · [0.3.0-rc.1 / rc.2 / rc.3 / rc.4 兼容范围](docs/compatibility.md) · [English](docs/README.en.md)
+当前版本 **1.8.20-lahvey.2** · 适配 **DSH Desktop 0.3.0-rc.4** · [0.3.0-rc.1 / rc.2 / rc.3 / rc.4 兼容范围](docs/compatibility.md) · [English](docs/README.en.md)
 
 1.8.20 修复了 Windows 安装脚本偶发报错和会话中自定义提示词丢段的问题，支持校验 DataElement DSH Desktop 0.16.0 Windows x64 的签名文件。[发行说明](https://github.com/kingcharleslzy-ai/dsh-purge/releases/tag/v1.8.20)。
 
@@ -136,7 +136,7 @@ dsh-purge Community 是一个跑在你自己机器上的 Harness 附加组件。
 下面命令适用于**已经安装 `dsh` 命令、且使用 `web` profile 的 CLI/Web 用户**，在 macOS/Linux 终端或 Windows PowerShell 中运行。桌面版用户优先用上面的界面；不要为了安装插件再用 `npx` 下载另一套宿主。
 
 ```sh
-dsh plugin --profile web add "https://github.com/lahvey/dsh-purge/releases/download/v1.8.20-lahvey.1/dsh-purge-community-1.8.20-lahvey.1.tgz"
+dsh plugin --profile web add "https://github.com/lahvey/dsh-purge/releases/download/v1.8.20-lahvey.2/dsh-purge-community-1.8.20-lahvey.2.tgz"
 ```
 
 `web` 必须与实际启动的 profile 一致；自定义数据目录需要沿用该实例的 `DSH_HOME`。命令使用本次发行的固定版本 URL；不是 `npm install -g`，也不是安装裸 npm 包名。本项目通过 GitHub 发行，**不要替换成 `add dsh-purge` 或 `add dsh-purge-community`**。官方 CLI 的安装不会额外运行我们安装器的 Release SHA256 比对及迁移快照；需要这些功能时选方式三。[官方 CLI 安装说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md)
